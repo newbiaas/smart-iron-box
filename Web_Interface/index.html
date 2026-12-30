@@ -1,1 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Iron Box - Fabric AI</title>
 
+<!-- Load the libraries explicitly -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+
+<style>
+body{font-family:Arial,sans-serif;background:#f3f5f7;margin:0;padding:24px;text-align:center;color:#222}
+.card{max-width:850px;margin:auto;background:white;border-radius:18px;padding:24px;box-shadow:0 5px 25px #0001}
+h1{margin-top:0}.status{padding:10px;border-radius:10px;background:#eee;margin:12px 0}
+video{width:min(100%,640px);border-radius:14px;background:#111}
+.result{font-size:28px;font-weight:bold;margin:18px 0 8px}
+.conf{font-size:18px}.temp{font-size:24px;margin:12px 0}
+button{padding:12px 20px;border:0;border-radius:10px;font-size:16px;cursor:pointer}
+button:disabled{opacity:.5}
+.note{font-size:13px;color:#666;margin-top:18px}
+</style>
+</head>
+
+<body>
+<div class="card">
+<h1>Smart Iron Box 🤖</h1>
+<p>AI Fabric Classification Demo</p>
+
+<div id="status" class="status">Checking AI libraries...</div>
+<button id="start" disabled>Start Camera</button>
+
+<div style="margin-top:18px">
+<img id="esp32Image"
+     crossorigin="anonymous"
+     style="display:none;">
+</div>
+
+<div id="result" class="result">—</div>
+<div id="confidence" class="conf">Confidence: —</div>
+<div id="temp" class="temp">Recommended demo temperature: —</div>
+
+<p class="note">
+Demo temperatures are project targets only. Follow the garment manufacturer's care label for real ironing.
+</p>
+</div>
+
+<script>
+const MODEL_PATH = "./model/";
+
+const TEMP_MAP = {
+  "Cotton": 180,
+  "Silk": 120,
+  "Denim": 180,
+  "Synthetic": 120
+};
+
+const ESP32_IP = "10.156.117.125";
+
+let model = null;
+let stream = null;
+let running = false;
+
+const statusEl = document.getElementById("status");
+const resultEl = document.getElementById("result");
+const confidenceEl = document.getElementById("confidence");
+const tempEl = document.getElementById("temp");
+const startBtn = document.getElementById("start");
+const esp32Image = document.getElementById("esp32Image");
+
+async function loadModel() {
+  try {
+    if (typeof tf === "undefined") {
+      throw new Error("TensorFlow.js did not load. Check your internet connection.");
+    }
+
+    if (typeof tmImage === "undefined") {
+      throw new Error("Teachable Machine library did not load. Check your internet connection.");
+    }
+
+    statusEl.textContent = "Loading your fabric AI model...";
+
+    model = await tmImage.load(
+      MODEL_PATH + "model.json",
+      MODEL_PATH + "metadata.json"
+    );
+
+    statusEl.textContent = "Model loaded successfully ✓";
+    statusEl.style.background = "#e8f5e9";
+    startBtn.disabled = false;
+
+  } catch (e) {
+    console.error(e);
+    statusEl.textContent = "Model loading failed: " + e.message;
+  }
+}
+
+async function startCamera() {
+  if (running) return;
+
+  try {
+    running = true;
+    startBtn.disabled = true;
+
+    statusEl.textContent = "ESP32 camera running — show the fabric to the camera.";
+
+    predict();
+
+  } catch (e) {
+    console.error(e);
+    running = false;
+    startBtn.disabled = false;
+    statusEl.textContent = "ESP32 camera error: " + e.message;
+  }
+}
+
+async function predict() {
+  if (!running || !model) return;
+
+  try {
+    const esp32Image = document.getElementById("esp32Image");
+
+    // Get a fresh image from the ESP32 camera
+    esp32Image.src = "http://10.156.117.125/capture?t=" + Date.now();
+
+    // Wait for the image to load
+    await new Promise((resolve, reject) => {
+      esp32Image.onload = resolve;
+      esp32Image.onerror = reject;
+    });
+
+    // Send ESP32 camera image to the AI model
+    const prediction = await model.predict(esp32Image);
+
+    prediction.sort((a,b) => b.probability - a.probability);
+
+    const best = prediction[0];
+    const name = best.className;
+    const confidence = (best.probability * 100).toFixed(1);
+
+   
+
+    if (TEMP_MAP[name] !== undefined) {
+  fetch(
+    `http://${ESP32_IP}/fabric?fabric=${encodeURIComponent(name)}&temp=${TEMP_MAP[name]}`
+  )
+  .then(() => console.log("Sent to ESP32:", name, TEMP_MAP[name]))
+  .catch(err => console.log("ESP32 connection error:", err));
+}
+    resultEl.textContent = name;
+    confidenceEl.textContent = "Confidence: " + confidence + "%";
+
+    if (TEMP_MAP[name] !== undefined) {
+      tempEl.textContent =
+        "Recommended demo temperature: " + TEMP_MAP[name] + " °C";
+    } else {
+      tempEl.textContent = "Recommended demo temperature: —";
+    }
+
+  } catch (e) {
+    console.error(e);
+    statusEl.textContent = "Prediction error: " + e.message;
+  }
+
+  requestAnimationFrame(predict);
+}
+
+loadModel();
+startBtn.onclick = startCamera;
+</script>
+</body>
+</html>
